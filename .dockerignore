@@ -1,0 +1,7 @@
+.git
+.github
+logs
+images
+README.md
+.env
+*.env
