@@ -83,16 +83,18 @@ The **actual** security check commands **GitHub Actions** runs once a week are a
 
 ## Features
 
-**Automated scheduling** — runs every week at 9am UTC without any manual intervention. Also triggers on every push to main and can be run manually from the GitHub Actions tab.
-
+**Runs anywhere with Docker** — the AWS CLI and Python are bundled in the image. Nothing to install on your machine, and it behaves the same on Linux, macOS, and Windows (WSL).
+ 
 **Real-time alerts** — AWS SNS sends an email the moment a failure is detected, including the score and a direct link to the full report in S3.
-
+ 
 **Detailed remediation** — every FAIL includes the exact fix, whether that's a console path or a CLI command to run. No Googling required.
-
+ 
 **Permanent audit history** — every report is uploaded to S3 with a timestamp so you can track your security posture over time and see whether issues are being resolved.
-
-**Universal** — works on any AWS account. No hardcoded values — the script discovers your buckets, users, and security groups dynamically.
-
+ 
+**Works on any AWS account** — the script discovers your buckets, users, and security groups dynamically. Your account-specific settings live in a `.env` file, never in the code.
+ 
+**Secrets stay out of the image** — credentials are passed in when the container starts. They are never baked into the image or committed to git.
+ 
 **Auto cleanup** — local log files older than 7 days are deleted automatically to prevent disk bloat.
 
 * * *
@@ -105,6 +107,7 @@ The **actual** security check commands **GitHub Actions** runs once a week are a
 -   **CloudTrail** — checks if API logging is enabled
 -   **SNS** — sends email alerts on failure
 -   **GitHub Actions** — schedules and runs the audit automatically
+-   **Docker** — packages the audit so it runs the same everywhere
 
 * * *
 
@@ -112,34 +115,135 @@ The **actual** security check commands **GitHub Actions** runs once a week are a
 
 **Prerequisites:**
 
--   AWS CLI configured with an IAM user that has `SecurityAudit` + `AmazonSNSFullAccess` permissions
--   Python3 installed
--   An SNS topic with your email subscribed and confirmed
-
-**Clone and run:**
-
+You need an AWS account, [Docker](https://docs.docker.com/get-docker/), and about 15 minutes. Steps 1–3 set up the AWS side once. Steps 4–6 run the audit.
+ 
+> **Windows users:** use WSL2 with Docker Desktop and run the commands below inside your WSL terminal.
+ 
+### Step 1: Create an S3 bucket for your reports
+ 
+Reports are uploaded to the first bucket in your account whose name contains the word `backups`, under a `security-audits/` folder.
+ 
+1. AWS Console → **S3** → **Create bucket**
+2. Name it something like `yourname-audit-backups-2026` (bucket names are globally unique)
+3. Leave **Block all public access** turned **on**
+ 
+Or from the CLI:
+ 
+```bash
+aws s3 mb s3://yourname-audit-backups-2026
+```
+ 
+### Step 2: Create an SNS topic for email alerts
+ 
+1. AWS Console → **SNS** → **Topics** → **Create topic**
+2. Type: **Standard**, name: `security-audit-alerts`
+3. Open the topic → **Create subscription** → Protocol: **Email** → enter your email
+4. **Check your inbox and click "Confirm subscription".** No alerts are sent until you do.
+5. Copy the topic **ARN** (it looks like `arn:aws:sns:us-east-1:123456789012:security-audit-alerts`). You need it in Step 5.
+ 
+### Step 3: Create an IAM user and access key
+ 
+Never use your root account for this. Create a dedicated user with only the permissions the audit needs.
+ 
+1. AWS Console → **IAM** → **Users** → **Create user** (for example `audit-user`). Leave console access off.
+2. **Attach policies directly** and add the AWS-managed policy **`SecurityAudit`**. This lets the audit read your IAM, S3, EC2, and CloudTrail settings.
+3. Add a small inline policy so it can publish alerts and upload reports. Replace the two placeholders with your topic ARN and bucket name:
+ 
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "sns:Publish",
+      "Resource": "YOUR_SNS_TOPIC_ARN"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::YOUR_BUCKET_NAME/security-audits/*"
+    }
+  ]
+}
+```
+ 
+4. Open the user → **Security credentials** → **Create access key** → choose **Command Line Interface (CLI)** → create it.
+5. Copy the **Access key ID** and **Secret access key** now. AWS shows the secret only once.
+ 
+### Step 4: Clone the repo and build the image
+ 
 ```bash
 git clone https://github.com/Vishwa09132006/aws-security-audit.git
 cd aws-security-audit
-chmod +x security_audit.sh
-bash security_audit.sh
+docker build -t aws-security-audit .
 ```
-
-**For GitHub Actions automation:**
-
-Add these two secrets to your repo under Settings → Secrets → Actions:
-
+ 
+### Step 5: Add your settings to `.env`
+ 
+Copy the template and fill in your own values:
+ 
+```bash
+cp .env.example .env
+nano .env
+chmod 600 .env
+```
+ 
+Your `.env` should look like this, with no quotes and no spaces around `=`:
+ 
+```
+AWS_ACCESS_KEY_ID=AKIA................
+AWS_SECRET_ACCESS_KEY=....................................
+AWS_DEFAULT_REGION=us-east-1
+SNS_TOPIC_ARN=arn:aws:sns:us-east-1:123456789012:security-audit-alerts
+```
+ 
+`.env` is listed in both `.gitignore` and `.dockerignore`, so your keys are never committed to git or copied into the image. **Never commit this file.**
+ 
+### Step 6: Run the audit
+ 
+```bash
+docker run --rm --env-file .env aws-security-audit
+```
+ 
+You'll see the color-coded report in your terminal. The report is also uploaded to `s3://YOUR_BUCKET/security-audits/`, and if any check fails you'll get an email. `--rm` deletes the container when it finishes.
+ 
+**Optional:** to also keep a copy of the report on your machine, mount the logs folder:
+ 
+```bash
+docker run --rm --env-file .env -v "$(pwd)/logs:/audit/logs" aws-security-audit
+```
+ 
+### Troubleshooting
+ 
+| Problem | Fix |
+| --- | --- |
+| `AccessDenied` on a check | The IAM user is missing `SecurityAudit`. Re-check Step 3. |
+| `AccessDenied` on upload or alert | Check the inline policy's bucket name and topic ARN for typos. |
+| No email arrives | Confirm the SNS subscription from the email AWS sent. Check spam. |
+| Report header shows a blank region | Make sure `AWS_DEFAULT_REGION` is set in `.env`. |
+| `InvalidClientTokenId` | The access key was typed wrong or was deactivated. Make a new one. |
+| `permission denied` running docker | Start Docker Desktop, or add your user to the `docker` group. |
+ 
+### Optional: schedule it with GitHub Actions
+ 
+To run the audit automatically every day, fork this repo and add your credentials as secrets under **Settings → Secrets and variables → Actions**:
+ 
 -   `AWS_ACCESS_KEY_ID`
 -   `AWS_SECRET_ACCESS_KEY`
-
-Then push to main — the workflow triggers automatically.
-
+ 
+Push to `main` and the workflow in `.github/workflows/security-audit.yml` runs on a schedule, on every push, and on demand from the Actions tab. Reports are saved as downloadable artifacts for 30 days.
+ 
+### Cleaning up
+ 
+When you're done testing, delete the IAM access key (IAM → Users → Security credentials → Deactivate, then Delete) and remove `.env`. Rotate your keys every 90 days.
+ 
 * * *
-
+ 
 ## Feedback & Issues
-
+ 
 If you run into any errors or have suggestions while using this project, feel free to open an issue in this repo — I'd love to know how it works across different AWS environments.
-
+ 
 Connect with me on LinkedIn: [Vishwa P.](https://www.linkedin.com/in/vishwa-patel-31a237355)
-
+ 
 Read my Medium Articles at: [Vishwapat](https://medium.com/@vishwapat00)
+ 
