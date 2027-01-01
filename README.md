@@ -1,7 +1,5 @@
 # AWS Cloud Security Audit
 
-## *Currently being updated right now since I want to integrate Docker so whoever wants to run this security audit can do so smoothly. Thank you.* 
-
 An automated cloud security monitoring tool that scans your AWS account for common misconfigurations, generates a detailed report, and sends real-time email alerts when issues are found — running entirely on autopilot via GitHub Actions.
 
 **Live demo:** check the [Actions tab](https://github.com/Vishwa09132006/aws-security-audit/actions) to see the latest audit run and download the report.
@@ -115,8 +113,8 @@ The **actual** security check commands **GitHub Actions** runs once a week are a
 
 **Prerequisites:**
 
-You need an AWS account, [Docker](https://docs.docker.com/get-docker/), and about 15 minutes. Steps 1–3 set up the AWS side once. Steps 4–6 run the audit.
- 
+Create a [Free AWS Account](https://aws.amazon.com/free/), install [Docker](https://docs.docker.com/get-docker/), and about 15 minutes. Steps 1–3 set up the AWS side once. Steps 4–6 run the audit.
+
 > **Windows users:** use WSL2 with Docker Desktop and run the commands below inside your WSL terminal.
  
 ### Step 1: Create an S3 bucket for your reports
@@ -205,7 +203,7 @@ SNS_TOPIC_ARN=arn:aws:sns:us-east-1:123456789012:security-audit-alerts
 docker run --rm --env-file .env aws-security-audit
 ```
  
-You'll see the color-coded report in your terminal. The report is also uploaded to `s3://YOUR_BUCKET/security-audits/`, and if any check fails you'll get an email. `--rm` deletes the container when it finishes.
+You'll see the color-coded report in your terminal. The report is also uploaded to `s3://YOUR_BUCKET/security-audits/`, and if any check fails, you'll get an email. `--rm` just deletes the container when it finishes.
  
 **Optional:** to also keep a copy of the report on your machine, mount the logs folder:
  
@@ -213,7 +211,7 @@ You'll see the color-coded report in your terminal. The report is also uploaded 
 docker run --rm --env-file .env -v "$(pwd)/logs:/audit/logs" aws-security-audit
 ```
  
-### Troubleshooting
+### Troubleshooting: Certain issues I went through
  
 | Problem | Fix |
 | --- | --- |
