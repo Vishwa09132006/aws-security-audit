@@ -189,10 +189,10 @@ chmod 600 .env
 Your `.env` should look like this, with no quotes and no spaces around `=`:
  
 ```
-AWS_ACCESS_KEY_ID=AKIA................
+AWS_ACCESS_KEY_ID=......................
 AWS_SECRET_ACCESS_KEY=....................................
 AWS_DEFAULT_REGION=us-east-1
-SNS_TOPIC_ARN=arn:aws:sns:us-east-1:123456789012:security-audit-alerts
+SNS_TOPIC_ARN="${SNS_TOPIC_ARN:-}"
 ```
  
 `.env` is listed in both `.gitignore` and `.dockerignore`, so your keys are never committed to git or copied into the image. **Never commit this file.**
