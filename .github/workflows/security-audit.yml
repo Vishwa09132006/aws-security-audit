@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '0 9 * * 1'  # runs every week at 9am UTC
+    - cron: '0 9 * * 1'  # runs every Monday at 9am UTC
   workflow_dispatch:       # allows manual trigger from GitHub
 
 jobs:
@@ -27,6 +27,8 @@ jobs:
           sudo apt-get install -y python3
 
       - name: Run security audit
+        env:
+          SNS_TOPIC_ARN: ${{ secrets.SNS_TOPIC_ARN }}
         run: |
           chmod +x security_audit.sh
           bash security_audit.sh

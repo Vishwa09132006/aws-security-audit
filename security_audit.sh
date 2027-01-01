@@ -1,6 +1,7 @@
 # ─── AWS Cloud Security Audit Script ─────────────────────
 # Checks your AWS account for common security misconfigurations
-# Works on any AWS account — no hardcoded values
+# Works on any AWS account — account-specific settings come from
+# environment variables (see .env.example)
 # ──────────────────────────────────────────────────────────
 
 # Colors
@@ -14,14 +15,15 @@ NC='\033[0m'
 TIMESTAMP=$(date +"%Y-%m-%d_%H-%M")
 LOG_DIR=$(dirname "$0")/logs
 LOG_FILE="$LOG_DIR/security_audit_$TIMESTAMP.log"
-mkdir -p $LOG_DIR
+mkdir -p "$LOG_DIR"
 
-# SNS Topic
-SNS_TOPIC_ARN="arn:aws:sns:us-east-1:409832455371:security-audit-alerts"
+# SNS topic for email alerts — set SNS_TOPIC_ARN in your .env.
+# If it is blank, the audit still runs but no alert is sent.
+SNS_TOPIC_ARN="${SNS_TOPIC_ARN:-}"
 
 # Account info
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-REGION=$(aws configure get region)
+REGION="${AWS_DEFAULT_REGION:-$(aws configure get region)}"
 CALLER=$(aws sts get-caller-identity --query Arn --output text)
 
 # Score tracking
@@ -208,7 +210,6 @@ fi
 
 echo ""
 echo " Full report saved to: $LOG_FILE"
-echo "Run this to see full report: cat ~/bash_scripts/logs/security_audit_*.log | tail -50"
 echo "======================================================="
 
 # Save summary to log
@@ -221,37 +222,50 @@ echo "======================================================="
 } >> $LOG_FILE
 
 # ── Upload report to S3 ──
-echo ""
-echo "Uploading report to S3..."
-aws s3 cp $LOG_FILE s3://$(aws s3api list-buckets --query "Buckets[?contains(Name, 'backups')].Name" --output text)/security-audits/
+# Reports go to the first bucket whose name contains "backups".
+REPORT_BUCKET=$(aws s3api list-buckets --query "Buckets[?contains(Name, 'backups')].Name | [0]" --output text)
+REPORT_LOCATION="not uploaded (no bucket with 'backups' in its name)"
 
-if [ $? -eq 0 ]; then
-  echo -e "${GREEN}  [PASS]${NC} Report uploaded to S3"
+echo ""
+if [ -z "$REPORT_BUCKET" ] || [ "$REPORT_BUCKET" == "None" ]; then
+  echo -e "${YELLOW}  [WARN]${NC} No bucket with 'backups' in its name found — report saved locally only"
 else
-  echo -e "${YELLOW}  [WARN]${NC} S3 upload failed — report saved locally only"
+  echo "Uploading report to S3..."
+  aws s3 cp "$LOG_FILE" "s3://$REPORT_BUCKET/security-audits/"
+
+  if [ $? -eq 0 ]; then
+    REPORT_LOCATION="s3://$REPORT_BUCKET/security-audits/"
+    echo -e "${GREEN}  [PASS]${NC} Report uploaded to S3"
+  else
+    echo -e "${YELLOW}  [WARN]${NC} S3 upload failed — report saved locally only"
+  fi
 fi
 
 # ── SNS Alert on Failure ──
 if [ $FAIL -gt 0 ]; then
   echo ""
-  echo "Sending SNS alert..."
-  aws sns publish \
-    --topic-arn $SNS_TOPIC_ARN \
-    --subject "AWS Security Audit Alert — $FAIL issue(s) found" \
-    --message "Security audit ran on $(date).
+  if [ -z "$SNS_TOPIC_ARN" ]; then
+    echo -e "${YELLOW}  [WARN]${NC} SNS_TOPIC_ARN is not set — skipping email alert"
+  else
+    echo "Sending SNS alert..."
+    aws sns publish \
+      --topic-arn "$SNS_TOPIC_ARN" \
+      --subject "AWS Security Audit Alert — $FAIL issue(s) found" \
+      --message "Security audit ran on $(date).
 Account: $ACCOUNT_ID
 Region: $REGION
 Score: $PASS/$TOTAL checks passed
 $FAIL issue(s) need attention.
-Check the full report in S3: s3://vp-cloud-backups-2026/security-audits/"
+Full report: $REPORT_LOCATION"
 
-  if [ $? -eq 0 ]; then
-    echo -e "${GREEN}  [INFO]${NC} Alert sent to vishwapat00@gmail.com"
-  else
-    echo -e "${YELLOW}  [WARN]${NC} SNS alert failed to send"
+    if [ $? -eq 0 ]; then
+      echo -e "${GREEN}  [INFO]${NC} Alert sent via SNS"
+    else
+      echo -e "${YELLOW}  [WARN]${NC} SNS alert failed to send"
+    fi
   fi
 fi
 
 # ── Clean up old local logs ──
-find $LOG_DIR -name "security_audit_*.log" -mtime +7 -delete
+find "$LOG_DIR" -name "security_audit_*.log" -mtime +7 -delete
 echo -e "${GREEN}  [INFO]${NC} Cleaned up local audit logs older than 7 days"
